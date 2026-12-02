@@ -1,0 +1,14 @@
+{
+  "participants": [
+    {
+      "name": "Test",
+      "tickets": 1,
+      "attendance": {
+        "2026-12-02": 1
+      }
+    }
+  ],
+  "drawn": false,
+  "winner": null,
+  "drawnAt": null
+}
