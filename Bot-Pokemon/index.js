@@ -368,28 +368,86 @@ client.on("interactionCreate", async interaction => {
             }
 
             // PARTICIPANTS
-            if (command === "participants") {
-                const total = data.participants.reduce(
-                    (sum, p) => sum + p.tickets, 0
-                );
 
-                const lines = data.participants.map(
-                    p => `• **${p.name}** : ${p.tickets} ticket(s)`
-                );
+if (command === "participants") {
+    const participants = [...data.participants].sort((a, b) =>
+        a.name.localeCompare(b.name, "fr")
+    );
 
-                let message =
-                    "🎟️ **LISTE DES PARTICIPANTS**\n\n" +
-                    lines.join("\n") +
-                    `\n\nTotal : **${total} tickets bonus**`;
+    const total = participants.reduce(
+        (sum, p) => sum + Number(p.tickets || 0),
+        0
+    );
 
-                if (lines.length === 0) {
-                    message = "Aucun participant pour le moment.";
-                }
+    const introduction =
+        "🎅🎄 **GRAND TIRAGE AU SORT DE NOËL** 🎄🎅\n\n" +
+        "Bienvenue au grand tirage au sort de la communauté Pokémon GO de Haguenau ! 🍀\n\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "🍀 **COMMENT AUGMENTER TES CHANCES ?**\n\n" +
+        "Chaque ticket représente une chance de gagner !\n" +
+        "• 1 ticket = 1 chance\n" +
+        "• 3 tickets = 3 chances\n\n" +
+        "Plus tu possèdes de tickets, plus tu as de chances de gagner !\n\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "🎲 **COMMENT FONCTIONNE LE TIRAGE ?**\n\n" +
+        "Un numéro aléatoire est attribué à chaque ticket. " +
+        "Le bot tire ensuite un numéro au hasard pour désigner le gagnant.\n\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "📅 **DATE DU TIRAGE**\n\n" +
+        "Vendredi 18 décembre 2026 à 20h00.\n" +
+        "Le gagnant sera annoncé automatiquement !\n\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "📍 **COMMENT PARTICIPER ?**\n\n" +
+        "Retrouve toutes les informations ici :\n" +
+        "https://discord.com/channels/1483588116219429026/1548754380159975606\n\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "🎫 **LISTE DES PARTICIPANTS**\n\n";
 
-                return interaction.reply({
-                    content: message.slice(0, 2000)
-                });
-            }
+    const lignes = participants.length > 0
+        ? participants.map(p =>
+            `• **${p.name}** : ${p.tickets} ticket(s)`
+        )
+        : ["Aucun participant pour le moment."];
+
+    const messages = [];
+    let messageActuel = introduction;
+
+    for (const ligne of lignes) {
+        const ajout = ligne + "\n";
+
+        if ((messageActuel + ajout).length > 1800) {
+            messages.push(messageActuel);
+            messageActuel = "";
+        }
+
+        messageActuel += ajout;
+    }
+
+    const piedDePage =
+        `\n━━━━━━━━━━━━━━━━━━━━\n` +
+        `🎟️ **TOTAL : ${total} tickets distribués**`;
+
+    if ((messageActuel + piedDePage).length > 2000) {
+        messages.push(messageActuel);
+        messageActuel = piedDePage;
+    } else {
+        messageActuel += piedDePage;
+    }
+
+    messages.push(messageActuel);
+
+    await interaction.reply({
+        content: "📢 La liste des participants est publiée !",
+    });
+
+    for (const contenu of messages) {
+        await interaction.channel.send({
+            content: contenu
+        });
+    }
+
+    return;
+}
 
             // STATISTIQUES
             if (command === "statistiques") {
