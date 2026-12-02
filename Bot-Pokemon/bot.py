@@ -213,33 +213,75 @@ async def attribuer(
     )
 
 
+
 @bot.tree.command(name="participants", description="Afficher les participants")
 async def participants(interaction: discord.Interaction):
+
     rows = db.execute(
         "SELECT name, tickets FROM participants ORDER BY name"
     ).fetchall()
 
-    if not rows:
-        return await interaction.response.send_message(
-            "Aucun participant pour le moment."
-        )
-
     total = sum(tickets for _, tickets in rows)
-    message = "**🎟️ LISTE DES PARTICIPANTS**\n\n"
 
-    message += "\n".join(
+    introduction = (
+        "🎟️ **GRAND TIRAGE AU SORT POKÉMON GO**\n\n"
+        "Bienvenue au grand tirage au sort de la communauté Pokémon GO de Haguenau ! 🍀\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "🍀 **COMMENT AUGMENTER TES CHANCES ?**\n\n"
+        "Chaque ticket représente une chance de gagner !\n"
+        "• 1 ticket = 1 chance\n"
+        "• 3 tickets = 3 chances\n\n"
+        "Plus tu possèdes de tickets, plus tu as de chances de gagner !\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "🎲 **COMMENT FONCTIONNE LE TIRAGE ?**\n\n"
+        "Chaque ticket possède un numéro. Le bot tire un numéro au hasard "
+        "pour désigner le gagnant !\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "📅 **DATE DU TIRAGE**\n\n"
+        "Vendredi 18 décembre 2026 à 20h00.\n"
+        "Le gagnant sera annoncé automatiquement !\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "📍 **COMMENT PARTICIPER ?**\n\n"
+        "Retrouve toutes les informations ici :\n"
+        "https://discord.com/channels/1483588116219429026/1548754380159975606\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "🎫 **LISTE DES PARTICIPANTS**\n\n"
+    )
+
+    lignes = [
         f"• **{name}** : {tickets} ticket(s)"
         for name, tickets in rows
+    ]
+
+    if not lignes:
+        lignes = ["Aucun participant pour le moment."]
+
+    messages = []
+    message_actuel = introduction
+
+    for ligne in lignes:
+        if len(message_actuel) + len(ligne) + 1 > 1900:
+            messages.append(message_actuel)
+            message_actuel = ""
+
+        message_actuel += ligne + "\n"
+
+    message_actuel += (
+        f"\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"🎟️ **TOTAL : {total} tickets distribués**"
     )
 
-    message += f"\n\n**Total : {total} tickets**"
+    messages.append(message_actuel)
 
-    for start in range(0, len(message), 1900):
-        await interaction.channel.send(message[start:start + 1900])
-
+    # Répondre à la commande avant d'envoyer les messages
     await interaction.response.send_message(
-        "Liste affichée !", ephemeral=True
+        "📢 La liste des participants est publiée ci-dessous !"
     )
+
+    # Publier toute la présentation et la liste
+    for message in messages:
+        await interaction.channel.send(message)
+
 
 
 @bot.tree.command(name="statistiques", description="Voir les statistiques du tirage")
