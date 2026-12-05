@@ -605,11 +605,7 @@ async function checkWeeklyPlanningSchedule() {
 // =====================================
 // TIRAGE AU SORT
 // =====================================
-
-async function performDraw(channel) {
-    //Mettre en place avant le tirage
-
-    async function checkDrawSchedule() {
+async function checkDrawSchedule() {
         if (data.drawn) return;
 
         const now = Date.now();
@@ -631,6 +627,9 @@ async function performDraw(channel) {
             console.error("Erreur lors du tirage automatique :", error);
         }
     }
+    
+async function performDraw(channel) {
+    //Mettre en place avant le tirage
 
     if (data.drawn) {
         await channel.send("⚠️ Le tirage a déjà été effectué.");
