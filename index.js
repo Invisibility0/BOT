@@ -10,7 +10,11 @@ const {
     ActionRowBuilder,
     StringSelectMenuBuilder,
     ButtonBuilder,
-    ButtonStyle
+    ButtonStyle,
+    ModalBuilder,
+    TextInputBuilder,
+    TextInputStyle,
+    EmbedBuilder
 } = require("discord.js");
 
 const fs = require("fs");
@@ -29,7 +33,17 @@ const AUTHORIZED_USERS = [
 
 const DRAW_CHANNEL_ID = "1548754380159975606";
 const DRAW_DATE = new Date("2026-12-18T20:00:00+01:00");
+const CODE_CHANNEL_ID = "1483715463254114354";
+const PLANNING_VALIDATION_CHANNEL_ID = "1578867518725034116";
+const PLANNING_PUBLICATION_CHANNEL_ID = "1483589605117788261";
+const PLANNING_API_URL = "https://pokelitee.github.io/leak-duck/events.json";
 const DATA_FILE = "./bot_pokemon.json";
+
+const TEAMS = {
+    mystic: { name: "Team Mystic", heading: "🔵 __Team Mystic__" },
+    valor: { name: "Team Valor", heading: "🔴 __Team Valor__" },
+    instinct: { name: "Team Instinct", heading: "🟡 __Team Instinct__" }
+};
 
 if (!TOKEN) {
     throw new Error("DISCORD_TOKEN manquant dans .env");
@@ -51,7 +65,10 @@ let data = {
     participants: [],
     drawn: false,
     winner: null,
-    drawnAt: null
+    drawnAt: null,
+    trainerCodes: {},
+    codePanelMessageId: null,
+    weeklyPlanning: { lastDraftWeek: null, draftMessageId: null, draftText: null }
 };
 
 if (fs.existsSync(DATA_FILE)) {
@@ -64,6 +81,12 @@ if (fs.existsSync(DATA_FILE)) {
         console.error("Erreur de lecture :", error);
         throw new Error("Sauvegarde illisible : arrêt pour protéger les données.");
     }
+}
+
+if (!Array.isArray(data.participants)) data.participants = [];
+if (!data.trainerCodes || typeof data.trainerCodes !== "object") data.trainerCodes = {};
+if (!data.weeklyPlanning || typeof data.weeklyPlanning !== "object") {
+    data.weeklyPlanning = { lastDraftWeek: null, draftMessageId: null, draftText: null };
 }
 
 function saveData() {
@@ -87,6 +110,8 @@ function modifyTickets(name, amount) {
 
     if (!participant) return "not_found";
     if (data.drawn) return "drawn";
+
+    if (!participant.attendance) participant.attendance = {};
 
     if (amount > 0) {
         const today = new Date().toLocaleDateString("fr-CA", {
@@ -114,7 +139,7 @@ function modifyTickets(name, amount) {
 }
 
 // =====================================
-// MENU DES DRESSEURS
+// MENU DES DRESSEURS DU TIRAGE
 // =====================================
 
 function createParticipantMenu() {
@@ -130,6 +155,96 @@ function createParticipantMenu() {
         .addOptions(options);
 
     return new ActionRowBuilder().addComponents(menu);
+}
+
+// =====================================
+// PANNEAU AUTOMATIQUE DES CODES DRESSEUR
+// =====================================
+
+function createCodePanelComponents() {
+    const button = new ButtonBuilder()
+        .setCustomId("ouvrir_formulaire_code")
+        .setLabel("Ajouter / Modifier mon code")
+        .setEmoji("➕")
+        .setStyle(ButtonStyle.Success);
+
+    return [new ActionRowBuilder().addComponents(button)];
+}
+
+function createCodePanelEmbeds() {
+    const embeds = [];
+
+    for (const [teamKey, team] of Object.entries(TEAMS)) {
+        const members = Object.values(data.trainerCodes)
+            .filter(entry => entry.team === teamKey)
+            .sort((a, b) => a.name.localeCompare(b.name, "fr"));
+
+        let description;
+
+        if (members.length === 0) {
+            description = "Aucun code enregistré pour le moment.";
+        } else {
+            const lines = members.map(member =>
+                `**${member.name}** → \`${member.trainerCode}\``
+            );
+            description = lines.join("\n");
+
+            if (description.length > 1800) {
+                description = description.slice(0, 1700) + "\n\n… Liste raccourcie : trop de codes à afficher.";
+            }
+        }
+
+        embeds.push(
+            new EmbedBuilder()
+                .setTitle(team.heading.replaceAll("__", ""))
+                .setDescription(description)
+                .setColor(teamKey === "mystic" ? 0x3498DB : teamKey === "valor" ? 0xE74C3C : 0xF1C40F)
+        );
+    }
+
+    return embeds;
+}
+
+async function updateCodePanel() {
+    const channel = await client.channels.fetch(CODE_CHANNEL_ID);
+
+    if (!channel || !channel.isTextBased() || !channel.messages) {
+        throw new Error("Salon des codes dresseur introuvable ou inaccessible.");
+    }
+
+    const payload = {
+        content: "📱 **CODES DRESSEUR POKÉMON GO**\nClique sur le bouton ci-dessous pour ajouter ton code ou modifier le tien. La liste se met à jour automatiquement.",
+        embeds: createCodePanelEmbeds(),
+        components: createCodePanelComponents()
+    };
+
+    let panelMessage = null;
+
+    if (data.codePanelMessageId) {
+        try {
+            panelMessage = await channel.messages.fetch(data.codePanelMessageId);
+        } catch {
+            panelMessage = null;
+        }
+    }
+
+    if (panelMessage) {
+        await panelMessage.edit(payload);
+    } else {
+        panelMessage = await channel.send(payload);
+        data.codePanelMessageId = panelMessage.id;
+        saveData();
+    }
+
+    console.log("Panneau des codes dresseur actualisé.");
+}
+
+function normalizeTrainerCode(value) {
+    return value.replace(/[\s-]/g, "");
+}
+
+function formatTrainerCode(value) {
+    return value.replace(/(\d{4})(\d{4})(\d{4})/, "$1 $2 $3");
 }
 
 // =====================================
@@ -165,8 +280,321 @@ const commands = [
 
     new SlashCommandBuilder()
         .setName("tirage")
-        .setDescription("Lancer le tirage au sort")
+        .setDescription("Lancer le tirage au sort"),
+
+    new SlashCommandBuilder()
+        .setName("planning")
+        .setDescription("Préparer ou actualiser le planning Pokémon GO de la semaine")
 ].map(command => command.toJSON());
+
+// =====================================
+// PLANNING HEBDOMADAIRE POKEMON GO
+// =====================================
+
+function getParisParts(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Paris",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        weekday: "short"
+    }).formatToParts(date);
+
+    return Object.fromEntries(parts.map(part => [part.type, part.value]));
+}
+
+function getNextWeekRange(now = new Date()) {
+    const paris = getParisParts(now);
+    const localDate = new Date(`${paris.year}-${paris.month}-${paris.day}T12:00:00Z`);
+    const day = localDate.getUTCDay();
+    const daysUntilMonday = day === 0 ? 1 : 8 - day;
+
+    const monday = new Date(localDate);
+    monday.setUTCDate(monday.getUTCDate() + daysUntilMonday);
+
+    const sunday = new Date(monday);
+    sunday.setUTCDate(sunday.getUTCDate() + 6);
+
+    const fmt = d => new Intl.DateTimeFormat("fr-FR", {
+        timeZone: "UTC",
+        day: "numeric",
+        month: "long"
+    }).format(d);
+
+    const key = `${monday.getUTCFullYear()}-${String(monday.getUTCMonth() + 1).padStart(2, "0")}-${String(monday.getUTCDate()).padStart(2, "0")}`;
+
+    return {
+        start: monday,
+        end: new Date(sunday.getTime() + 86400000 - 1),
+        key,
+        label: `Du ${fmt(monday)} au ${fmt(sunday)}`
+    };
+}
+
+function getEventValue(event, keys) {
+    for (const key of keys) {
+        const value = event?.[key];
+        if (value !== undefined && value !== null && value !== "") return value;
+    }
+    return null;
+}
+
+function parseEventDate(value) {
+    if (value === null || value === undefined) return null;
+
+    if (typeof value === "number") {
+        return new Date(value < 1e12 ? value * 1000 : value);
+    }
+
+    if (typeof value === "string") {
+        if (/^\d{10}$/.test(value)) return new Date(Number(value) * 1000);
+        if (/^\d{13}$/.test(value)) return new Date(Number(value));
+
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    return null;
+}
+
+function formatParisDateTime(date) {
+    if (!date) return "Horaire à confirmer";
+
+    return new Intl.DateTimeFormat("fr-FR", {
+        timeZone: "Europe/Paris",
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit"
+    }).format(date);
+}
+
+async function buildWeeklyPlanning() {
+    const range = getNextWeekRange();
+
+    const response = await fetch(PLANNING_API_URL, {
+        headers: { "User-Agent": "PokeHag-DiscordBot/1.0" },
+        signal: AbortSignal.timeout(15000)
+    });
+
+    if (!response.ok) {
+        throw new Error(`Source événements indisponible (HTTP ${response.status}).`);
+    }
+
+    const payload = await response.json();
+    const events = Array.isArray(payload)
+        ? payload
+        : (payload.events || payload.data || payload.results || []);
+
+    if (!Array.isArray(events)) {
+        throw new Error("Format des événements reçu non reconnu.");
+    }
+
+    const selected = events.map(event => {
+        const title = getEventValue(event, ["name", "title", "heading", "eventName"]) || "Événement Pokémon GO";
+        const start = parseEventDate(getEventValue(event, ["start", "startDate", "eventStart", "start_time", "begin"]));
+        const end = parseEventDate(getEventValue(event, ["end", "endDate", "eventEnd", "end_time", "finish"]));
+        const url = getEventValue(event, ["link", "url", "eventURL", "eventUrl"]);
+        const type = getEventValue(event, ["eventType", "type", "category"]);
+
+        return { title: String(title), start, end, url, type };
+    }).filter(event =>
+        event.start &&
+        event.start <= range.end &&
+        (!event.end || event.end >= range.start)
+    );
+
+    selected.sort((a, b) => a.start - b.start);
+
+    const lines = [
+        "# 🔥 PROGRAMME DE LA SEMAINE • COMMUNAUTÉ HAGUENAU 🔥",
+        `> 📅 **${range.label}**`,
+        "",
+        "Salut @everyone ! 👋",
+        "Voici les événements Pokémon GO prévus cette semaine :",
+        ""
+    ];
+
+    if (!selected.length) {
+        lines.push(
+            "ℹ️ Aucun événement n'a été trouvé dans le calendrier pour cette semaine. Vérifie les annonces officielles avant publication."
+        );
+    } else {
+        for (const event of selected) {
+            const type = event.type ? `*${String(event.type)}* · ` : "";
+
+            const timing = event.end
+                ? `${formatParisDateTime(event.start)} → ${formatParisDateTime(event.end)}`
+                : formatParisDateTime(event.start);
+
+            lines.push(
+                `• **${event.title}**`,
+                `  ${type}${timing}${event.url ? ` · [Informations](${event.url})` : ""}`,
+                ""
+            );
+        }
+    }
+
+    lines.push(
+        "📍 **RENDEZ-VOUS COMMUNAUTÉ HAGUENAU**",
+        "> À compléter avec les sorties locales de la semaine.",
+        "",
+        "ℹ️ Pensez à consulter les annonces en jeu : certains horaires ou détails peuvent évoluer.",
+        "",
+        "🔎 Source du calendrier : https://leekduck.com/events/"
+    );
+
+    return {
+        text: lines.join("\n"),
+        weekKey: range.key
+    };
+}
+
+function planningDraftPayload() {
+    const description = (data.weeklyPlanning.draftText || "Aucun planning.").slice(0, 4000);
+
+    const embed = new EmbedBuilder()
+        .setTitle("📝 Aperçu du planning — à valider")
+        .setDescription(description)
+        .setColor(0x3498DB)
+        .setFooter({
+            text: "Vérifie le contenu puis clique sur Publier. Les brouillons ne sont pas visibles dans le salon public."
+        });
+
+    return {
+        content: "Brouillon hebdomadaire PokeHag",
+        embeds: [embed],
+        components: planningButtons(),
+        allowedMentions: { parse: [] }
+    };
+}
+
+function splitDiscordMessage(text, limit = 1900) {
+    const chunks = [];
+    let remaining = text;
+
+    while (remaining.length > limit) {
+        let cut = remaining.lastIndexOf("\n", limit);
+
+        if (cut < Math.floor(limit * 0.6)) cut = limit;
+
+        chunks.push(remaining.slice(0, cut));
+        remaining = remaining.slice(cut).trimStart();
+    }
+
+    if (remaining) chunks.push(remaining);
+
+    return chunks;
+}
+
+function planningButtons() {
+    return [
+        new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId("planning_publish")
+                .setLabel("Publier")
+                .setEmoji("✅")
+                .setStyle(ButtonStyle.Success),
+
+            new ButtonBuilder()
+                .setCustomId("planning_refresh")
+                .setLabel("Actualiser")
+                .setEmoji("🔄")
+                .setStyle(ButtonStyle.Primary),
+
+            new ButtonBuilder()
+                .setCustomId("planning_edit")
+                .setLabel("Modifier")
+                .setEmoji("✏️")
+                .setStyle(ButtonStyle.Secondary)
+        )
+    ];
+}
+
+async function sendOrUpdatePlanningDraft(forceRefresh = true) {
+    const channel = await client.channels.fetch(PLANNING_VALIDATION_CHANNEL_ID);
+
+    if (!channel || !channel.isTextBased() || !channel.messages) {
+        throw new Error("Salon de validation inaccessible.");
+    }
+
+    const generated = await buildWeeklyPlanning();
+
+    data.weeklyPlanning.draftText = generated.text;
+    data.weeklyPlanning.lastDraftWeek = generated.weekKey;
+
+    let message = null;
+
+    if (data.weeklyPlanning.draftMessageId) {
+        try {
+            message = await channel.messages.fetch(data.weeklyPlanning.draftMessageId);
+        } catch {
+            message = null;
+        }
+    }
+
+    if (message) {
+        await message.edit(planningDraftPayload());
+    } else {
+        message = await channel.send(planningDraftPayload());
+        data.weeklyPlanning.draftMessageId = message.id;
+    }
+
+    saveData();
+    return message;
+}
+
+async function publishWeeklyPlanning(interaction) {
+    const text = data.weeklyPlanning.draftText;
+
+    if (!text) {
+        return interaction.reply({
+            content: "Aucun planning préparé. Utilise /planning.",
+            ephemeral: true
+        });
+    }
+
+    const channel = await client.channels.fetch(PLANNING_PUBLICATION_CHANNEL_ID);
+
+    if (!channel || !channel.isTextBased()) {
+        throw new Error("Salon de publication inaccessible.");
+    }
+
+    for (const chunk of splitDiscordMessage(text)) {
+        await channel.send({
+            content: chunk,
+            allowedMentions: {
+                parse: chunk.includes("@everyone") ? ["everyone"] : []
+            }
+        });
+    }
+
+    return interaction.update({
+        content: "✅ Planning publié dans le salon définitif !",
+        components: []
+    });
+}
+
+async function checkWeeklyPlanningSchedule() {
+    const now = new Date();
+    const paris = getParisParts(now);
+    const week = getNextWeekRange(now);
+
+    // Préparation chaque dimanche à 18 h (heure de Paris), une seule fois par semaine.
+    if (paris.weekday !== "Sun" || Number(paris.hour) < 18) return;
+    if (data.weeklyPlanning.lastDraftWeek === week.key) return;
+
+    try {
+        await sendOrUpdatePlanningDraft();
+        console.log("Aperçu du planning hebdomadaire envoyé pour validation.");
+    } catch (error) {
+        console.error("Erreur préparation planning hebdomadaire :", error);
+    }
+}
 
 // =====================================
 // TIRAGE AU SORT
@@ -206,9 +634,7 @@ async function performDraw(channel) {
         `🎫 Tickets bonus : **${total}**`,
         "",
         "**📋 LISTE DES PARTICIPANTS**",
-        ...participants.map(p =>
-            `• ${p.name} : **${p.tickets} ticket(s)**`
-        ),
+        ...participants.map(p => `• ${p.name} : **${p.tickets} ticket(s)**`),
         "",
         `🎉 **LE GAGNANT EST : ${winner.name} !** 🎉`,
         "Félicitations ! 🎁"
@@ -225,9 +651,7 @@ async function performDraw(channel) {
         message += line + "\n";
     }
 
-    if (message) {
-        await channel.send(message);
-    }
+    if (message) await channel.send(message);
 
     data.drawn = true;
     data.winner = winner.name;
@@ -242,6 +666,7 @@ async function performDraw(channel) {
 let drawInterval = null;
 let drawInProgress = false;
 
+
 client.once("ready", async () => {
     console.log(`Bot connecté : ${client.user.tag}`);
 
@@ -252,177 +677,287 @@ client.once("ready", async () => {
             Routes.applicationCommands(client.user.id),
             { body: commands }
         );
-
         console.log("Commandes enregistrées !");
     } catch (error) {
         console.error("Erreur commandes :", error);
     }
 
-    async function checkAutomaticDraw() {
-        if (data.drawn || drawInProgress || new Date() < DRAW_DATE) {
-            return;
-        }
-
-        drawInProgress = true;
-
-        try {
-            const channel = await client.channels.fetch(DRAW_CHANNEL_ID);
-
-            if (!channel || !channel.isTextBased()) {
-                throw new Error("Salon de tirage introuvable ou inaccessible.");
-            }
-
-            await performDraw(channel);
-        } catch (error) {
-            console.error("Erreur tirage automatique :", error);
-        } finally {
-            drawInProgress = false;
-        }
+    try {
+        await updateCodePanel();
+    } catch (error) {
+        console.error("Erreur panneau codes :", error);
     }
 
-    if (!drawInterval) {
-        drawInterval = setInterval(checkAutomaticDraw, 30000);
+    if (!global.planningInterval) {
+        global.planningInterval = setInterval(checkWeeklyPlanningSchedule, 60000);
+        checkWeeklyPlanningSchedule();
     }
-
-    await checkAutomaticDraw();
 });
-
-// =====================================
-// INTERACTIONS
-// =====================================
 
 client.on("interactionCreate", async interaction => {
     try {
+        // OUVRIR LE FORMULAIRE DES CODES DRESSEUR
+        if (interaction.isButton() && interaction.customId === "ouvrir_formulaire_code") {
+            const existing = data.trainerCodes[interaction.user.id];
+
+            const modal = new ModalBuilder()
+                .setCustomId("formulaire_code_dresseur")
+                .setTitle("Mon code dresseur Pokémon GO");
+
+            const nameInput = new TextInputBuilder()
+                .setCustomId("pseudo")
+                .setLabel("Ton pseudo Pokémon GO")
+                .setStyle(TextInputStyle.Short)
+                .setPlaceholder("Exemple : Haguenau")
+                .setMaxLength(50)
+                .setRequired(true);
+
+            if (existing?.name) nameInput.setValue(existing.name);
+
+            const codeInput = new TextInputBuilder()
+                .setCustomId("code")
+                .setLabel("Ton code ami (12 chiffres)")
+                .setStyle(TextInputStyle.Short)
+                .setPlaceholder("Exemple : 1234 5678 9012")
+                .setMinLength(12)
+                .setMaxLength(14)
+                .setRequired(true);
+
+            if (existing?.trainerCode) codeInput.setValue(existing.trainerCode);
+
+            const teamInput = new TextInputBuilder()
+                .setCustomId("equipe")
+                .setLabel("Ton équipe : Mystic, Valor ou Instinct")
+                .setStyle(TextInputStyle.Short)
+                .setPlaceholder("Exemple : Mystic")
+                .setMaxLength(10)
+                .setRequired(true);
+
+            if (existing?.team) teamInput.setValue(existing.team);
+
+            modal.addComponents(
+                new ActionRowBuilder().addComponents(nameInput),
+                new ActionRowBuilder().addComponents(codeInput),
+                new ActionRowBuilder().addComponents(teamInput)
+            );
+
+            return interaction.showModal(modal);
+        }
+
+        // ENREGISTREMENT DU FORMULAIRE DES CODES
+        if (interaction.isModalSubmit() && interaction.customId === "formulaire_code_dresseur") {
+            const name = interaction.fields.getTextInputValue("pseudo").trim();
+            const rawCode = interaction.fields.getTextInputValue("code").trim();
+            const code = normalizeTrainerCode(rawCode);
+            const teamInput = interaction.fields.getTextInputValue("equipe").trim().toLowerCase();
+
+            if (!/^\d{12}$/.test(code)) {
+                return interaction.reply({
+                    content: "❌ Le code ami doit contenir exactement 12 chiffres.",
+                    ephemeral: true
+                });
+            }
+
+            const teamAliases = {
+                mystic: "mystic",
+                bleu: "mystic",
+                blue: "mystic",
+                valor: "valor",
+                rouge: "valor",
+                red: "valor",
+                instinct: "instinct",
+                jaune: "instinct",
+                yellow: "instinct"
+            };
+
+            const team = teamAliases[teamInput];
+
+            if (!team) {
+                return interaction.reply({
+                    content: "❌ Écris Mystic, Valor ou Instinct.",
+                    ephemeral: true
+                });
+            }
+
+            data.trainerCodes[interaction.user.id] = {
+                userId: interaction.user.id,
+                name,
+                trainerCode: formatTrainerCode(code),
+                team
+            };
+
+            saveData();
+
+            await interaction.reply({
+                content: "✅ Ton code dresseur a bien été enregistré !",
+                ephemeral: true
+            });
+
+            await updateCodePanel();
+            return;
+        }
+
+        // BOUTONS DU PLANNING
+        if (interaction.isButton() && interaction.customId.startsWith("planning_")) {
+            if (!isAuthorized(interaction)) {
+                return interaction.reply({
+                    content: "⛔ Tu n'es pas autorisé.",
+                    ephemeral: true
+                });
+            }
+
+            if (interaction.customId === "planning_refresh") {
+                await interaction.deferUpdate();
+                await sendOrUpdatePlanningDraft();
+                return;
+            }
+
+            if (interaction.customId === "planning_publish") {
+                return publishWeeklyPlanning(interaction);
+            }
+
+            if (interaction.customId === "planning_edit") {
+                const modal = new ModalBuilder()
+                    .setCustomId("planning_edit_modal")
+                    .setTitle("Modifier le planning");
+
+                const input = new TextInputBuilder()
+                    .setCustomId("planning_text")
+                    .setLabel("Texte du planning")
+                    .setStyle(TextInputStyle.Paragraph)
+                    .setRequired(true)
+                    .setMaxLength(4000)
+                    .setValue((data.weeklyPlanning.draftText || "").slice(0, 4000));
+
+                modal.addComponents(
+                    new ActionRowBuilder().addComponents(input)
+                );
+
+                return interaction.showModal(modal);
+            }
+        }
+
+        // ENREGISTRER LA MODIFICATION DU PLANNING
+        if (interaction.isModalSubmit() && interaction.customId === "planning_edit_modal") {
+            if (!isAuthorized(interaction)) {
+                return interaction.reply({
+                    content: "⛔ Tu n'es pas autorisé.",
+                    ephemeral: true
+                });
+            }
+
+            data.weeklyPlanning.draftText = interaction.fields.getTextInputValue("planning_text");
+            saveData();
+
+            const channel = await client.channels.fetch(PLANNING_VALIDATION_CHANNEL_ID);
+            const message = data.weeklyPlanning.draftMessageId
+                ? await channel.messages.fetch(data.weeklyPlanning.draftMessageId).catch(() => null)
+                : null;
+
+            if (message) await message.edit(planningDraftPayload());
+
+            return interaction.reply({
+                content: "✅ Planning modifié.",
+                ephemeral: true
+            });
+        }
 
         // COMMANDES SLASH
         if (interaction.isChatInputCommand()) {
             const command = interaction.commandName;
 
-            const protectedCommands = [
-                "ajouter",
-                "attribuer",
-                "panneau",
-                "tirage"
-            ];
+            if (command === "planning") {
+                if (!isAuthorized(interaction)) {
+                    return interaction.reply({
+                        content: "⛔ Tu n'es pas autorisé.",
+                        ephemeral: true
+                    });
+                }
 
-            if (
-                protectedCommands.includes(command) &&
-                !isAuthorized(interaction)
-            ) {
+                await interaction.deferReply({ ephemeral: true });
+                const message = await sendOrUpdatePlanningDraft();
+
+                return interaction.editReply(
+                    `✅ Aperçu préparé : https://discord.com/channels/${interaction.guildId}/${PLANNING_VALIDATION_CHANNEL_ID}/${message.id}`
+                );
+            }
+
+            const protectedCommands = ["ajouter", "attribuer", "panneau", "tirage"];
+
+            if (protectedCommands.includes(command) && !isAuthorized(interaction)) {
                 return interaction.reply({
-                    content: "⛔ Tu n'es pas autorisé à utiliser cette commande.",
+                    content: "⛔ Tu n'es pas autorisé.",
                     ephemeral: true
                 });
             }
 
-            if (
-                data.drawn &&
-                ["ajouter", "attribuer", "panneau"].includes(command)
-            ) {
+            if (data.drawn && ["ajouter", "attribuer", "panneau"].includes(command)) {
                 return interaction.reply({
                     content: "Les inscriptions sont fermées.",
                     ephemeral: true
                 });
             }
 
-            // AJOUTER UN DRESSEUR
             if (command === "ajouter") {
                 const name = interaction.options.getString("nom").trim();
 
                 if (findParticipant(name)) {
                     return interaction.reply({
-                        content: `⚠️ **${name}** est déjà inscrit.`,
+                        content: `⚠️ ${name} est déjà inscrit.`,
                         ephemeral: true
                     });
                 }
 
-                data.participants.push({
-                    name,
-                    tickets: 0,
-                    attendance: {}
-                });
-
+                data.participants.push({ name, tickets: 0, attendance: {} });
                 saveData();
 
-                return interaction.reply(
-                    `✅ **${name}** a été ajouté aux participants !`
-                );
+                return interaction.reply(`✅ ${name} a été ajouté !`);
             }
 
-            // ATTRIBUER OU RETIRER DES TICKETS
             if (command === "attribuer" || command === "panneau") {
-                if (data.participants.length === 0) {
+                if (!data.participants.length) {
                     return interaction.reply({
-                        content: "Aucun dresseur enregistré. Utilise /ajouter.",
+                        content: "Aucun dresseur enregistré.",
                         ephemeral: true
                     });
                 }
 
                 return interaction.reply({
-                    content:
-                        "🎟️ **GESTION DES TICKETS BONUS**\n\n" +
-                        "Choisis le dresseur à modifier :",
+                    content: "🎟️ Choisis un dresseur :",
                     components: [createParticipantMenu()],
                     ephemeral: true
                 });
             }
 
-            // PARTICIPANTS
             if (command === "participants") {
-                const total = data.participants.reduce(
-                    (sum, p) => sum + p.tickets, 0
-                );
-
-                const lines = data.participants.map(
-                    p => `• **${p.name}** : ${p.tickets} ticket(s)`
-                );
-
-                let message =
-                    "🎟️ **LISTE DES PARTICIPANTS**\n\n" +
-                    lines.join("\n") +
-                    `\n\nTotal : **${total} tickets bonus**`;
-
-                if (lines.length === 0) {
-                    message = "Aucun participant pour le moment.";
-                }
+                const total = data.participants.reduce((sum, p) => sum + p.tickets, 0);
+                const lines = data.participants.map(p => `• **${p.name}** : ${p.tickets} ticket(s)`);
 
                 return interaction.reply({
-                    content: message.slice(0, 2000)
+                    content: lines.length
+                        ? `🎟️ **LISTE DES PARTICIPANTS**\n\n${lines.join("\n")}\n\nTotal : **${total} tickets**`
+                        : "Aucun participant pour le moment."
                 });
             }
 
-            // STATISTIQUES
             if (command === "statistiques") {
-                const total = data.participants.reduce(
-                    (sum, p) => sum + p.tickets, 0
-                );
+                const total = data.participants.reduce((sum, p) => sum + p.tickets, 0);
 
                 return interaction.reply(
-                    `👥 Participants : **${data.participants.length}**\n` +
-                    `🎫 Tickets bonus : **${total}**\n` +
-                    `📅 Tirage : **18 décembre 2026 à 20h00**`
+                    `👥 Participants : **${data.participants.length}**\n🎫 Tickets bonus : **${total}**\n📅 Tirage : **18 décembre 2026 à 20h00**`
                 );
             }
 
-            // TIRAGE MANUEL
             if (command === "tirage") {
                 await interaction.deferReply({ ephemeral: true });
-
                 const channel = await client.channels.fetch(DRAW_CHANNEL_ID);
-
                 await performDraw(channel);
-
-                return interaction.editReply(
-                    "Le tirage a été traité dans le salon prévu."
-                );
+                return interaction.editReply("Le tirage a été traité.");
             }
         }
 
-        // MENU DEROULANT DES DRESSEURS
-        if (
-            interaction.isStringSelectMenu() &&
-            interaction.customId === "choisir_dresseur"
-        ) {
+        // MENU DES DRESSEURS
+        if (interaction.isStringSelectMenu() && interaction.customId === "choisir_dresseur") {
             if (!isAuthorized(interaction)) {
                 return interaction.reply({
                     content: "⛔ Tu n'es pas autorisé.",
@@ -433,41 +968,21 @@ client.on("interactionCreate", async interaction => {
             const name = interaction.values[0];
 
             const row = new ActionRowBuilder().addComponents(
-                new ButtonBuilder()
-                    .setCustomId(`ticket:1:${Buffer.from(name).toString("base64url")}`)
-                    .setLabel("+1 ticket")
-                    .setStyle(ButtonStyle.Success),
-
-                new ButtonBuilder()
-                    .setCustomId(`ticket:3:${Buffer.from(name).toString("base64url")}`)
-                    .setLabel("+3 tickets")
-                    .setStyle(ButtonStyle.Success),
-
-                new ButtonBuilder()
-                    .setCustomId(`ticket:-1:${Buffer.from(name).toString("base64url")}`)
-                    .setLabel("−1 ticket")
-                    .setStyle(ButtonStyle.Danger),
-
-                new ButtonBuilder()
-                    .setCustomId(`ticket:-3:${Buffer.from(name).toString("base64url")}`)
-                    .setLabel("−3 tickets")
-                    .setStyle(ButtonStyle.Danger)
+                new ButtonBuilder().setCustomId(`ticket:1:${Buffer.from(name).toString("base64url")}`).setLabel("+1 ticket").setStyle(ButtonStyle.Success),
+                new ButtonBuilder().setCustomId(`ticket:3:${Buffer.from(name).toString("base64url")}`).setLabel("+3 tickets").setStyle(ButtonStyle.Success),
+                new ButtonBuilder().setCustomId(`ticket:-1:${Buffer.from(name).toString("base64url")}`).setLabel("−1 ticket").setStyle(ButtonStyle.Danger),
+                new ButtonBuilder().setCustomId(`ticket:-3:${Buffer.from(name).toString("base64url")}`).setLabel("−3 tickets").setStyle(ButtonStyle.Danger)
             );
 
             return interaction.reply({
-                content:
-                    `👤 Dresseur sélectionné : **${name}**\n\n` +
-                    "Choisis l'opération à effectuer :",
+                content: `👤 Dresseur sélectionné : **${name}**`,
                 components: [row],
                 ephemeral: true
             });
         }
 
-        // BOUTONS AJOUT / RETRAIT
-        if (
-            interaction.isButton() &&
-            interaction.customId.startsWith("ticket:")
-        ) {
+        // BOUTONS TICKETS
+        if (interaction.isButton() && interaction.customId.startsWith("ticket:")) {
             if (!isAuthorized(interaction)) {
                 return interaction.reply({
                     content: "⛔ Tu n'es pas autorisé.",
@@ -475,34 +990,23 @@ client.on("interactionCreate", async interaction => {
                 });
             }
 
-            const [, amountText, encodedName] =
-                interaction.customId.split(":");
-
+            const [, amountText, encodedName] = interaction.customId.split(":");
             const amount = Number(amountText);
-            const name = Buffer.from(
-                encodedName,
-                "base64url"
-            ).toString();
-
+            const name = Buffer.from(encodedName, "base64url").toString();
             const result = modifyTickets(name, amount);
 
             const messages = {
                 not_found: "❌ Dresseur introuvable.",
                 drawn: "Le tirage est terminé.",
-                already_added:
-                    "⚠️ Des tickets ont déjà été attribués à ce dresseur aujourd'hui.",
-                insufficient:
-                    "❌ Ce dresseur ne possède pas assez de tickets pour ce retrait.",
-                success:
-                    amount > 0
-                        ? `✅ **${name}** reçoit **${amount} ticket(s) bonus** !`
-                        : `✅ **${name}** perd **${Math.abs(amount)} ticket(s) bonus** !`
+                already_added: "⚠️ Des tickets ont déjà été attribués aujourd'hui.",
+                insufficient: "❌ Pas assez de tickets.",
+                success: amount > 0
+                    ? `✅ ${name} reçoit ${amount} ticket(s) !`
+                    : `✅ ${name} perd ${Math.abs(amount)} ticket(s) !`
             };
 
             const participant = findParticipant(name);
-            const remaining = participant
-                ? `\n🎫 Nouveau total : **${participant.tickets} ticket(s)**`
-                : "";
+            const remaining = participant ? `\n🎫 Nouveau total : **${participant.tickets}**` : "";
 
             return interaction.update({
                 content: messages[result] + (result === "success" ? remaining : ""),
@@ -523,3 +1027,4 @@ client.on("interactionCreate", async interaction => {
 });
 
 client.login(TOKEN);
+
