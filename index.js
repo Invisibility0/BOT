@@ -89,6 +89,15 @@ if (!data.weeklyPlanning || typeof data.weeklyPlanning !== "object") {
     data.weeklyPlanning = { lastDraftWeek: null, draftMessageId: null, draftText: null };
 }
 
+// Migration automatique des anciens codes dresseur
+// Un ancien personnage devient le premier de sa liste.
+for (const [userId, value] of Object.entries(data.trainerCodes)) {
+    if (value && !Array.isArray(value)) {
+        data.trainerCodes[userId] = [value];
+    }
+}
+saveData();
+
 function saveData() {
     const tempFile = DATA_FILE + ".tmp";
     fs.writeFileSync(tempFile, JSON.stringify(data, null, 2));
@@ -171,39 +180,36 @@ function createCodePanelComponents() {
     return [new ActionRowBuilder().addComponents(button)];
 }
 
+
 function createCodePanelEmbeds() {
     const embeds = [];
 
     for (const [teamKey, team] of Object.entries(TEAMS)) {
         const members = Object.values(data.trainerCodes)
+            .flat()
             .filter(entry => entry.team === teamKey)
             .sort((a, b) => a.name.localeCompare(b.name, "fr"));
 
-        let description;
-
-        if (members.length === 0) {
-            description = "Aucun code enregistré pour le moment.";
-        } else {
-            const lines = members.map(member =>
+        const description = members.length
+            ? members.map(member =>
                 `**${member.name}** → \`${member.trainerCode}\``
-            );
-            description = lines.join("\n");
-
-            if (description.length > 1800) {
-                description = description.slice(0, 1700) + "\n\n… Liste raccourcie : trop de codes à afficher.";
-            }
-        }
+            ).join("\n")
+            : "Aucun code enregistré pour le moment.";
 
         embeds.push(
             new EmbedBuilder()
                 .setTitle(team.heading.replaceAll("__", ""))
-                .setDescription(description)
-                .setColor(teamKey === "mystic" ? 0x3498DB : teamKey === "valor" ? 0xE74C3C : 0xF1C40F)
+                .setDescription(description.slice(0, 4000))
+                .setColor(
+                    teamKey === "mystic" ? 0x3498DB :
+                        teamKey === "valor" ? 0xE74C3C : 0xF1C40F
+                )
         );
     }
 
     return embeds;
 }
+
 
 async function updateCodePanel() {
     const channel = await client.channels.fetch(CODE_CHANNEL_ID);
@@ -601,6 +607,31 @@ async function checkWeeklyPlanningSchedule() {
 // =====================================
 
 async function performDraw(channel) {
+    //Mettre en place avant le tirage
+
+    async function checkDrawSchedule() {
+        if (data.drawn) return;
+
+        const now = Date.now();
+
+        if (now < DRAW_DATE.getTime()) return;
+
+        try {
+            const channel = await client.channels.fetch(DRAW_CHANNEL_ID);
+
+            if (!channel || !channel.isTextBased()) {
+                console.error("Salon du tirage introuvable !");
+                return;
+            }
+
+            console.log("Date du tirage atteinte : lancement automatique !");
+            await performDraw(channel);
+
+        } catch (error) {
+            console.error("Erreur lors du tirage automatique :", error);
+        }
+    }
+
     if (data.drawn) {
         await channel.send("⚠️ Le tirage a déjà été effectué.");
         return;
@@ -627,18 +658,45 @@ async function performDraw(channel) {
         }
     }
 
+
     const announcement = [
-        "🎟️ **FIN DES INSCRIPTIONS !**",
+        "@everyone",
         "",
-        `👥 Participants : **${participants.length}**`,
-        `🎫 Tickets bonus : **${total}**`,
+        "# **__🎄 Résultat du concours de Noël 2026 🎄__**",
         "",
-        "**📋 LISTE DES PARTICIPANTS**",
-        ...participants.map(p => `• ${p.name} : **${p.tickets} ticket(s)**`),
+        "Merci à toutes les personnes qui nous ont rejoint sur la communauté Pokémon GO de Haguenau au cours des deux dernières semaines ! ❤️",
         "",
-        `🎉 **LE GAGNANT EST : ${winner.name} !** 🎉`,
-        "Félicitations ! 🎁"
+        "🎁 **LE GROS LOT À REMPORTER :**",
+        "🏆 **2 500 PokéPièces offertes !**",
+        "",
+        "",
+        "### 👥 **LISTE DES PARTICIPANTS**",
+        "",
+        "Voici la liste complète des participants au concours :",
+        "",
+        ...participants.map(p => `• **${p.name}**`),
+        "",
+        "",
+        "# 🎉 **ET LE GRAND GAGNANT EST...** 🎉",
+        "",
+        `🏆 **${winner.name}** 🏆`,
+        "",
+        "🥳 Félicitations ! Tu remportes les **2 500 PokéPièces** !",
+        "",
+        "### 📌 **Prochaines étapes pour récupérer ton lot :**",
+        "> :one: Envoie un message privé dans les **48 heures**.",
+        "> :two: Valide ton identité pour officialiser ton gain.",
+        "> :three: Prépare ton équipement, l'aventure approche !",
+        "",
+        "---",
+        "",
+        "Un immense **MERCI** à tous les participants ! 💚",
+        "",
+        "Restez à l'affût, d'autres surprises et événements arrivent très vite sur le serveur... Restez connectés ! 🚀",
+        "",
+        "💙💛❤️ **La communauté Pokémon GO de Haguenau**"
     ];
+
 
     let message = "";
 
@@ -672,6 +730,11 @@ client.once("ready", async () => {
 
     const rest = new REST({ version: "10" }).setToken(TOKEN);
 
+    if (!global.drawInterval) {
+        global.drawInterval = setInterval(checkDrawSchedule, 30000);
+        await checkDrawSchedule();
+    }
+
     try {
         await rest.put(
             Routes.applicationCommands(client.user.id),
@@ -697,43 +760,36 @@ client.once("ready", async () => {
 client.on("interactionCreate", async interaction => {
     try {
         // OUVRIR LE FORMULAIRE DES CODES DRESSEUR
-        if (interaction.isButton() && interaction.customId === "ouvrir_formulaire_code") {
-            const existing = data.trainerCodes[interaction.user.id];
 
+        if (interaction.isButton() && interaction.customId === "ouvrir_formulaire_code") {
             const modal = new ModalBuilder()
                 .setCustomId("formulaire_code_dresseur")
-                .setTitle("Mon code dresseur Pokémon GO");
+                .setTitle("Ajouter un personnage");
 
             const nameInput = new TextInputBuilder()
                 .setCustomId("pseudo")
-                .setLabel("Ton pseudo Pokémon GO")
+                .setLabel("Pseudo Pokémon GO")
                 .setStyle(TextInputStyle.Short)
                 .setPlaceholder("Exemple : Haguenau")
                 .setMaxLength(50)
                 .setRequired(true);
 
-            if (existing?.name) nameInput.setValue(existing.name);
-
             const codeInput = new TextInputBuilder()
                 .setCustomId("code")
-                .setLabel("Ton code ami (12 chiffres)")
+                .setLabel("Code ami (12 chiffres)")
                 .setStyle(TextInputStyle.Short)
-                .setPlaceholder("Exemple : 1234 5678 9012")
+                .setPlaceholder("0123 4567 8901")
                 .setMinLength(12)
                 .setMaxLength(14)
                 .setRequired(true);
 
-            if (existing?.trainerCode) codeInput.setValue(existing.trainerCode);
-
             const teamInput = new TextInputBuilder()
                 .setCustomId("equipe")
-                .setLabel("Ton équipe : Mystic, Valor ou Instinct")
+                .setLabel("Équipe : Mystic, Valor ou Instinct")
                 .setStyle(TextInputStyle.Short)
-                .setPlaceholder("Exemple : Mystic")
+                .setPlaceholder("Mystic")
                 .setMaxLength(10)
                 .setRequired(true);
-
-            if (existing?.team) teamInput.setValue(existing.team);
 
             modal.addComponents(
                 new ActionRowBuilder().addComponents(nameInput),
@@ -744,7 +800,9 @@ client.on("interactionCreate", async interaction => {
             return interaction.showModal(modal);
         }
 
+
         // ENREGISTREMENT DU FORMULAIRE DES CODES
+
         if (interaction.isModalSubmit() && interaction.customId === "formulaire_code_dresseur") {
             const name = interaction.fields.getTextInputValue("pseudo").trim();
             const rawCode = interaction.fields.getTextInputValue("code").trim();
@@ -774,28 +832,73 @@ client.on("interactionCreate", async interaction => {
 
             if (!team) {
                 return interaction.reply({
-                    content: "❌ Écris Mystic, Valor ou Instinct.",
+                    content: "❌ Équipe non reconnue. Écris Mystic, Valor ou Instinct.",
                     ephemeral: true
                 });
             }
 
-            data.trainerCodes[interaction.user.id] = {
-                userId: interaction.user.id,
-                name,
-                trainerCode: formatTrainerCode(code),
-                team
-            };
+            // Récupération des personnages du joueur
+            if (!Array.isArray(data.trainerCodes[interaction.user.id])) {
+                const oldCharacter = data.trainerCodes[interaction.user.id];
 
-            saveData();
+                data.trainerCodes[interaction.user.id] = oldCharacter
+                    ? [oldCharacter]
+                    : [];
+            }
 
-            await interaction.reply({
-                content: "✅ Ton code dresseur a bien été enregistré !",
-                ephemeral: true
-            });
+            const characters = data.trainerCodes[interaction.user.id];
 
-            await updateCodePanel();
+            // Vérifier si ce personnage existe déjà
+            const existing = characters.find(
+                character => character.name.toLowerCase() === name.toLowerCase()
+            );
+
+            if (existing) {
+                // Modifier le personnage existant
+                existing.name = name;
+                existing.trainerCode = formatTrainerCode(code);
+                existing.team = team;
+
+                saveData();
+
+                await interaction.reply({
+                    content: `✅ Le personnage **${name}** a été modifié !`,
+                    ephemeral: true
+                });
+
+            } else {
+                // Maximum 4 personnages
+                if (characters.length >= 4) {
+                    return interaction.reply({
+                        content: "⛔ Tu as déjà atteint la limite de 4 personnages !",
+                        ephemeral: true
+                    });
+                }
+
+                characters.push({
+                    userId: interaction.user.id,
+                    name,
+                    trainerCode: formatTrainerCode(code),
+                    team
+                });
+
+                saveData();
+
+                await interaction.reply({
+                    content: `✅ Le personnage **${name}** a été ajouté ! (${characters.length}/4)`,
+                    ephemeral: true
+                });
+            }
+
+            try {
+                await updateCodePanel();
+            } catch (error) {
+                console.error("Erreur actualisation panneau codes :", error);
+            }
+
             return;
         }
+
 
         // BOUTONS DU PLANNING
         if (interaction.isButton() && interaction.customId.startsWith("planning_")) {
@@ -807,6 +910,7 @@ client.on("interactionCreate", async interaction => {
             }
 
             if (interaction.customId === "planning_refresh") {
+                A
                 await interaction.deferUpdate();
                 await sendOrUpdatePlanningDraft();
                 return;
@@ -1021,7 +1125,7 @@ client.on("interactionCreate", async interaction => {
             await interaction.reply({
                 content: "Une erreur est survenue. Consulte les journaux du bot.",
                 ephemeral: true
-            }).catch(() => {});
+            }).catch(() => { });
         }
     }
 });
