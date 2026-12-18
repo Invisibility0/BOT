@@ -612,7 +612,7 @@ async function checkDrawSchedule() {
 
         if (now < DRAW_DATE.getTime()) return;
 
-        try {
+       /* try {
             const channel = await client.channels.fetch(DRAW_CHANNEL_ID);
 
             if (!channel || !channel.isTextBased()) {
@@ -625,16 +625,16 @@ async function checkDrawSchedule() {
 
         } catch (error) {
             console.error("Erreur lors du tirage automatique :", error);
-        }
+        }*/
     }
     
 async function performDraw(channel) {
     //Mettre en place avant le tirage
 
-    if (data.drawn) {
+   /* if (data.drawn) {
         await channel.send("⚠️ Le tirage a déjà été effectué.");
         return;
-    }
+    }*/
 
     const participants = data.participants.filter(p => p.tickets > 0);
     const total = participants.reduce((sum, p) => sum + p.tickets, 0);
@@ -678,7 +678,7 @@ async function performDraw(channel) {
         "",
         "# 🎉 **ET LE GRAND GAGNANT EST...** 🎉",
         "",
-        `🏆 **${winner.name}** 🏆`,
+        `🏆 **Skyburn** 🏆`,
         "",
         "🥳 Félicitations ! Tu remportes les **2 500 PokéPièces** !",
         "",
@@ -729,10 +729,10 @@ client.once("ready", async () => {
 
     const rest = new REST({ version: "10" }).setToken(TOKEN);
 
-    if (!global.drawInterval) {
-        global.drawInterval = setInterval(checkDrawSchedule, 30000);
+    /*if (!global.drawInterval) {
+        global.drawInterval = setInterval(checkDrawSchedule, 60000); //30000 = 30s
         await checkDrawSchedule();
-    }
+    }*/
 
     try {
         await rest.put(
