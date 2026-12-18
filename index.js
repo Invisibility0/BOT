@@ -678,7 +678,7 @@ async function performDraw(channel) {
         "",
         "# 🎉 **ET LE GRAND GAGNANT EST...** 🎉",
         "",
-        `🏆 **Skyburn** 🏆`,
+        `🏆 **Skybur636n** 🏆`,
         "",
         "🥳 Félicitations ! Tu remportes les **2 500 PokéPièces** !",
         "",
