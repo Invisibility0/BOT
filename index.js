@@ -36,7 +36,7 @@ const DRAW_DATE = new Date("2026-12-18T20:00:00+01:00");
 const CODE_CHANNEL_ID = "1483715463254114354";
 const PLANNING_VALIDATION_CHANNEL_ID = "1578867518725034116";
 const PLANNING_PUBLICATION_CHANNEL_ID = "1483589605117788261";
-const PLANNING_API_URL = "https://pokelitee.github.io/leak-duck/events.json";
+const PLANNING_API_URL = "https://scraped-duck.github.io/events.json";
 const DATA_FILE = "./bot_pokemon.json";
 
 const TEAMS = {
@@ -258,35 +258,35 @@ function formatTrainerCode(value) {
 // =====================================
 
 const commands = [
-    new SlashCommandBuilder()
-        .setName("ajouter")
-        .setDescription("Ajouter un dresseur")
-        .addStringOption(option =>
-            option.setName("nom")
-                .setDescription("Nom du dresseur")
-                .setRequired(true)
-                .setMaxLength(50)
-        ),
-
-    new SlashCommandBuilder()
-        .setName("attribuer")
-        .setDescription("Gérer les tickets d'un dresseur"),
-
-    new SlashCommandBuilder()
-        .setName("panneau")
-        .setDescription("Ouvrir le panneau de gestion des tickets"),
-
-    new SlashCommandBuilder()
-        .setName("participants")
-        .setDescription("Afficher la liste des participants"),
-
-    new SlashCommandBuilder()
-        .setName("statistiques")
-        .setDescription("Afficher les statistiques du tirage"),
-
-    new SlashCommandBuilder()
-        .setName("tirage")
-        .setDescription("Lancer le tirage au sort"),
+    /* new SlashCommandBuilder()
+         .setName("ajouter")
+         .setDescription("Ajouter un dresseur")
+         .addStringOption(option =>
+             option.setName("nom")
+                 .setDescription("Nom du dresseur")
+                 .setRequired(true)
+                 .setMaxLength(50)
+         ),
+ 
+     new SlashCommandBuilder()
+         .setName("attribuer")
+         .setDescription("Gérer les tickets d'un dresseur"),
+ 
+     new SlashCommandBuilder()
+         .setName("panneau")
+         .setDescription("Ouvrir le panneau de gestion des tickets"),
+ 
+     new SlashCommandBuilder()
+         .setName("participants")
+         .setDescription("Afficher la liste des participants"),
+ 
+     new SlashCommandBuilder()
+         .setName("statistiques")
+         .setDescription("Afficher les statistiques du tirage"),
+ 
+     new SlashCommandBuilder()
+         .setName("tirage")
+         .setDescription("Lancer le tirage au sort"),*/
 
     new SlashCommandBuilder()
         .setName("planning")
@@ -297,73 +297,101 @@ const commands = [
 // PLANNING HEBDOMADAIRE POKEMON GO
 // =====================================
 
+
+// =====================================
+// PLANNING HEBDOMADAIRE POKEMON GO
+// =====================================
+
 function getParisParts(date = new Date()) {
-    const parts = new Intl.DateTimeFormat("en-CA", {
+    const parts = new Intl.DateTimeFormat("en-GB", {
         timeZone: "Europe/Paris",
         year: "numeric",
         month: "2-digit",
         day: "2-digit",
         hour: "2-digit",
         minute: "2-digit",
-        hourCycle: "h23",
-        weekday: "short"
+        weekday: "short",
+        hourCycle: "h23"
     }).formatToParts(date);
 
-    return Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return Object.fromEntries(
+        parts.map(part => [part.type, part.value])
+    );
 }
 
 function getNextWeekRange(now = new Date()) {
     const paris = getParisParts(now);
-    const localDate = new Date(`${paris.year}-${paris.month}-${paris.day}T12:00:00Z`);
-    const day = localDate.getUTCDay();
+
+    const current = new Date(
+        `${paris.year}-${paris.month}-${paris.day}T12:00:00Z`
+    );
+
+    const day = current.getUTCDay();
     const daysUntilMonday = day === 0 ? 1 : 8 - day;
 
-    const monday = new Date(localDate);
+    const monday = new Date(current);
     monday.setUTCDate(monday.getUTCDate() + daysUntilMonday);
 
     const sunday = new Date(monday);
     sunday.setUTCDate(sunday.getUTCDate() + 6);
 
-    const fmt = d => new Intl.DateTimeFormat("fr-FR", {
-        timeZone: "UTC",
-        day: "numeric",
-        month: "long"
-    }).format(d);
+    const format = date =>
+        new Intl.DateTimeFormat("fr-FR", {
+            timeZone: "UTC",
+            day: "numeric",
+            month: "long"
+        }).format(date);
 
-    const key = `${monday.getUTCFullYear()}-${String(monday.getUTCMonth() + 1).padStart(2, "0")}-${String(monday.getUTCDate()).padStart(2, "0")}`;
+    const key = [
+        monday.getUTCFullYear(),
+        String(monday.getUTCMonth() + 1).padStart(2, "0"),
+        String(monday.getUTCDate()).padStart(2, "0")
+    ].join("-");
 
     return {
         start: monday,
         end: new Date(sunday.getTime() + 86400000 - 1),
         key,
-        label: `Du ${fmt(monday)} au ${fmt(sunday)}`
+        label: `Du ${format(monday)} au ${format(sunday)}`
     };
 }
+
+// -------------------------------------
+// RECUPERATION DES CHAMPS
+// -------------------------------------
 
 function getEventValue(event, keys) {
     for (const key of keys) {
         const value = event?.[key];
-        if (value !== undefined && value !== null && value !== "") return value;
+
+        if (value !== undefined && value !== null && value !== "") {
+            return value;
+        }
     }
+
     return null;
 }
 
 function parseEventDate(value) {
-    if (value === null || value === undefined) return null;
+    if (!value) return null;
+
+    let date;
 
     if (typeof value === "number") {
-        return new Date(value < 1e12 ? value * 1000 : value);
+        date = new Date(value < 1e12 ? value * 1000 : value);
+    } else if (typeof value === "string") {
+        if (/^\d{10}$/.test(value)) {
+            date = new Date(Number(value) * 1000);
+        } else if (/^\d{13}$/.test(value)) {
+            date = new Date(Number(value));
+        } else {
+            date = new Date(value);
+        }
+    } else {
+        return null;
     }
 
-    if (typeof value === "string") {
-        if (/^\d{10}$/.test(value)) return new Date(Number(value) * 1000);
-        if (/^\d{13}$/.test(value)) return new Date(Number(value));
-
-        const date = new Date(value);
-        return Number.isNaN(date.getTime()) ? null : date;
-    }
-
-    return null;
+    return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function formatParisDateTime(date) {
@@ -371,67 +399,147 @@ function formatParisDateTime(date) {
 
     return new Intl.DateTimeFormat("fr-FR", {
         timeZone: "Europe/Paris",
-        weekday: "short",
+        weekday: "long",
         day: "numeric",
-        month: "short",
+        month: "long",
         hour: "2-digit",
         minute: "2-digit"
     }).format(date);
 }
 
-async function buildWeeklyPlanning() {
-    const range = getNextWeekRange();
+// -------------------------------------
+// TELECHARGEMENT DES EVENEMENTS
+// -------------------------------------
+
+async function fetchPokemonEvents() {
+    console.log("Récupération des événements Pokémon GO...");
 
     const response = await fetch(PLANNING_API_URL, {
-        headers: { "User-Agent": "PokeHag-DiscordBot/1.0" },
-        signal: AbortSignal.timeout(15000)
+        headers: {
+            "User-Agent": "PokeHag-DiscordBot/1.0",
+            "Accept": "application/json"
+        },
+        signal: AbortSignal.timeout(20000)
     });
 
     if (!response.ok) {
-        throw new Error(`Source événements indisponible (HTTP ${response.status}).`);
+        throw new Error(
+            `API ScrapedDuck indisponible : HTTP ${response.status}`
+        );
     }
 
     const payload = await response.json();
+
     const events = Array.isArray(payload)
         ? payload
-        : (payload.events || payload.data || payload.results || []);
+        : payload.events || payload.data || payload.results || [];
 
     if (!Array.isArray(events)) {
-        throw new Error("Format des événements reçu non reconnu.");
+        throw new Error("Format JSON des événements inconnu.");
     }
 
-    const selected = events.map(event => {
-        const title = getEventValue(event, ["name", "title", "heading", "eventName"]) || "Événement Pokémon GO";
-        const start = parseEventDate(getEventValue(event, ["start", "startDate", "eventStart", "start_time", "begin"]));
-        const end = parseEventDate(getEventValue(event, ["end", "endDate", "eventEnd", "end_time", "finish"]));
-        const url = getEventValue(event, ["link", "url", "eventURL", "eventUrl"]);
-        const type = getEventValue(event, ["eventType", "type", "category"]);
+    console.log(`${events.length} événements récupérés.`);
 
-        return { title: String(title), start, end, url, type };
-    }).filter(event =>
-        event.start &&
-        event.start <= range.end &&
-        (!event.end || event.end >= range.start)
-    );
+    if (events.length > 0) {
+        console.log(
+            "Champs du premier événement :",
+            Object.keys(events[0])
+        );
+    }
+
+    return events;
+}
+
+// -------------------------------------
+// CONSTRUCTION DU PLANNING
+// -------------------------------------
+
+async function buildWeeklyPlanning() {
+    const range = getNextWeekRange();
+
+    const events = await fetchPokemonEvents();
+
+    const selected = events.map(event => {
+        const title = getEventValue(event, [
+            "name",
+            "heading",
+            "title",
+            "eventName"
+        ]);
+
+        const start = parseEventDate(getEventValue(event, [
+            "start",
+            "startDate",
+            "eventStart",
+            "start_time",
+            "begin"
+        ]));
+
+        const end = parseEventDate(getEventValue(event, [
+            "end",
+            "endDate",
+            "eventEnd",
+            "end_time",
+            "finish"
+        ]));
+
+        const url = getEventValue(event, [
+            "link",
+            "url",
+            "eventURL",
+            "eventUrl"
+        ]);
+
+        const type = getEventValue(event, [
+            "eventType",
+            "type",
+            "category"
+        ]);
+
+        return {
+            title: title || "Événement Pokémon GO",
+            start,
+            end,
+            url,
+            type
+        };
+    }).filter(event => {
+        if (!event.start) return false;
+
+        return (
+            event.start <= range.end &&
+            (!event.end || event.end >= range.start)
+        );
+    });
 
     selected.sort((a, b) => a.start - b.start);
+
+    console.log(
+        `${selected.length} événements retenus pour ${range.label}.`
+    );
 
     const lines = [
         "# 🔥 PROGRAMME DE LA SEMAINE • COMMUNAUTÉ HAGUENAU 🔥",
         `> 📅 **${range.label}**`,
         "",
         "Salut @everyone ! 👋",
-        "Voici les événements Pokémon GO prévus cette semaine :",
+        "",
+        "Une nouvelle semaine Pokémon GO nous attend !",
+        "Voici les événements prévus au programme :",
         ""
     ];
 
     if (!selected.length) {
         lines.push(
-            "ℹ️ Aucun événement n'a été trouvé dans le calendrier pour cette semaine. Vérifie les annonces officielles avant publication."
+            "⚠️ Aucun événement trouvé pour cette semaine.",
+            "",
+            "Vérifiez les annonces officielles avant publication."
         );
     } else {
         for (const event of selected) {
-            const type = event.type ? `*${String(event.type)}* · ` : "";
+            const type = event.type
+                ? `*${Array.isArray(event.type) ? event.type.join(", ") : event.type}* · `
+                : "";
 
             const timing = event.end
                 ? `${formatParisDateTime(event.start)} → ${formatParisDateTime(event.end)}`
@@ -451,7 +559,7 @@ async function buildWeeklyPlanning() {
         "",
         "ℹ️ Pensez à consulter les annonces en jeu : certains horaires ou détails peuvent évoluer.",
         "",
-        "🔎 Source du calendrier : https://leekduck.com/events/"
+        "🔎 Source : https://leekduck.com/events/"
     );
 
     return {
@@ -460,42 +568,9 @@ async function buildWeeklyPlanning() {
     };
 }
 
-function planningDraftPayload() {
-    const description = (data.weeklyPlanning.draftText || "Aucun planning.").slice(0, 4000);
-
-    const embed = new EmbedBuilder()
-        .setTitle("📝 Aperçu du planning — à valider")
-        .setDescription(description)
-        .setColor(0x3498DB)
-        .setFooter({
-            text: "Vérifie le contenu puis clique sur Publier. Les brouillons ne sont pas visibles dans le salon public."
-        });
-
-    return {
-        content: "Brouillon hebdomadaire PokeHag",
-        embeds: [embed],
-        components: planningButtons(),
-        allowedMentions: { parse: [] }
-    };
-}
-
-function splitDiscordMessage(text, limit = 1900) {
-    const chunks = [];
-    let remaining = text;
-
-    while (remaining.length > limit) {
-        let cut = remaining.lastIndexOf("\n", limit);
-
-        if (cut < Math.floor(limit * 0.6)) cut = limit;
-
-        chunks.push(remaining.slice(0, cut));
-        remaining = remaining.slice(cut).trimStart();
-    }
-
-    if (remaining) chunks.push(remaining);
-
-    return chunks;
-}
+// -------------------------------------
+// BOUTONS
+// -------------------------------------
 
 function planningButtons() {
     return [
@@ -521,8 +596,63 @@ function planningButtons() {
     ];
 }
 
-async function sendOrUpdatePlanningDraft(forceRefresh = true) {
-    const channel = await client.channels.fetch(PLANNING_VALIDATION_CHANNEL_ID);
+// -------------------------------------
+// APERCU DU PLANNING
+// -------------------------------------
+
+function planningDraftPayload() {
+    const description = (
+        data.weeklyPlanning.draftText || "Aucun planning."
+    ).slice(0, 4000);
+
+    const embed = new EmbedBuilder()
+        .setTitle("📝 Aperçu du planning — à valider")
+        .setDescription(description)
+        .setColor(0x3498DB)
+        .setFooter({
+            text: "Vérifie le contenu puis clique sur Publier."
+        });
+
+    return {
+        content: "📅 **Brouillon hebdomadaire PokeHag**",
+        embeds: [embed],
+        components: planningButtons(),
+        allowedMentions: { parse: [] }
+    };
+}
+
+// -------------------------------------
+// DECOUPAGE DES MESSAGES DISCORD
+// -------------------------------------
+
+function splitDiscordMessage(text, limit = 1900) {
+    const chunks = [];
+    let remaining = text;
+
+    while (remaining.length > limit) {
+        let cut = remaining.lastIndexOf("\n", limit);
+
+        if (cut < Math.floor(limit * 0.6)) {
+            cut = limit;
+        }
+
+        chunks.push(remaining.slice(0, cut));
+        remaining = remaining.slice(cut).trimStart();
+    }
+
+    if (remaining) chunks.push(remaining);
+
+    return chunks;
+}
+
+// -------------------------------------
+// ENVOI OU ACTUALISATION DU BROUILLON
+// -------------------------------------
+
+async function sendOrUpdatePlanningDraft() {
+    const channel = await client.channels.fetch(
+        PLANNING_VALIDATION_CHANNEL_ID
+    );
 
     if (!channel || !channel.isTextBased() || !channel.messages) {
         throw new Error("Salon de validation inaccessible.");
@@ -536,35 +666,41 @@ async function sendOrUpdatePlanningDraft(forceRefresh = true) {
     let message = null;
 
     if (data.weeklyPlanning.draftMessageId) {
-        try {
-            message = await channel.messages.fetch(data.weeklyPlanning.draftMessageId);
-        } catch {
-            message = null;
-        }
+        message = await channel.messages.fetch(
+            data.weeklyPlanning.draftMessageId
+        ).catch(() => null);
     }
 
     if (message) {
         await message.edit(planningDraftPayload());
     } else {
         message = await channel.send(planningDraftPayload());
+
         data.weeklyPlanning.draftMessageId = message.id;
     }
 
     saveData();
+
     return message;
 }
+
+// -------------------------------------
+// PUBLICATION DEFINITIVE
+// -------------------------------------
 
 async function publishWeeklyPlanning(interaction) {
     const text = data.weeklyPlanning.draftText;
 
     if (!text) {
         return interaction.reply({
-            content: "Aucun planning préparé. Utilise /planning.",
+            content: "⚠️ Aucun planning préparé. Utilise /planning.",
             ephemeral: true
         });
     }
 
-    const channel = await client.channels.fetch(PLANNING_PUBLICATION_CHANNEL_ID);
+    const channel = await client.channels.fetch(
+        PLANNING_PUBLICATION_CHANNEL_ID
+    );
 
     if (!channel || !channel.isTextBased()) {
         throw new Error("Salon de publication inaccessible.");
@@ -579,62 +715,76 @@ async function publishWeeklyPlanning(interaction) {
         });
     }
 
-    return interaction.update({
+    await interaction.update({
         content: "✅ Planning publié dans le salon définitif !",
+        embeds: [],
         components: []
     });
 }
 
-async function checkWeeklyPlanningSchedule() {
-    const now = new Date();
-    const paris = getParisParts(now);
-    const week = getNextWeekRange(now);
+// -------------------------------------
+// PROGRAMMATION AUTOMATIQUE
+// -------------------------------------
 
-    // Préparation chaque dimanche à 18 h (heure de Paris), une seule fois par semaine.
-    if (paris.weekday !== "Sun" || Number(paris.hour) < 18) return;
+async function checkWeeklyPlanningSchedule() {
+    const paris = getParisParts();
+    const week = getNextWeekRange();
+
+    // Chaque dimanche à partir de 18 h.
+    if (paris.weekday !== "Sun") return;
+    if (Number(paris.hour) < 18) return;
+
+    // Une seule préparation par semaine.
     if (data.weeklyPlanning.lastDraftWeek === week.key) return;
 
     try {
         await sendOrUpdatePlanningDraft();
-        console.log("Aperçu du planning hebdomadaire envoyé pour validation.");
+
+        console.log(
+            `Planning préparé automatiquement : ${week.key}`
+        );
     } catch (error) {
-        console.error("Erreur préparation planning hebdomadaire :", error);
+        console.error(
+            "Erreur préparation planning :",
+            error
+        );
     }
 }
+
 
 // =====================================
 // TIRAGE AU SORT
 // =====================================
 async function checkDrawSchedule() {
-        if (data.drawn) return;
+    if (data.drawn) return;
 
-        const now = Date.now();
+    const now = Date.now();
 
-        if (now < DRAW_DATE.getTime()) return;
+    if (now < DRAW_DATE.getTime()) return;
 
-       /* try {
-            const channel = await client.channels.fetch(DRAW_CHANNEL_ID);
+    try {
+        const channel = await client.channels.fetch(DRAW_CHANNEL_ID);
 
-            if (!channel || !channel.isTextBased()) {
-                console.error("Salon du tirage introuvable !");
-                return;
-            }
+        if (!channel || !channel.isTextBased()) {
+            console.error("Salon du tirage introuvable !");
+            return;
+        }
 
-            console.log("Date du tirage atteinte : lancement automatique !");
-            await performDraw(channel);
+        console.log("Date du tirage atteinte : lancement automatique !");
+        await performDraw(channel);
 
-        } catch (error) {
-            console.error("Erreur lors du tirage automatique :", error);
-        }*/
+    } catch (error) {
+        console.error("Erreur lors du tirage automatique :", error);
     }
-    
+}
+
 async function performDraw(channel) {
     //Mettre en place avant le tirage
 
-   /* if (data.drawn) {
+    if (data.drawn) {
         await channel.send("⚠️ Le tirage a déjà été effectué.");
         return;
-    }*/
+    }
 
     const participants = data.participants.filter(p => p.tickets > 0);
     const total = participants.reduce((sum, p) => sum + p.tickets, 0);
@@ -678,7 +828,7 @@ async function performDraw(channel) {
         "",
         "# 🎉 **ET LE GRAND GAGNANT EST...** 🎉",
         "",
-        `🏆 **Skybur636n** 🏆`,
+        `🏆 **${winner.name}** 🏆`,
         "",
         "🥳 Félicitations ! Tu remportes les **2 500 PokéPièces** !",
         "",
@@ -729,10 +879,10 @@ client.once("ready", async () => {
 
     const rest = new REST({ version: "10" }).setToken(TOKEN);
 
-    /*if (!global.drawInterval) {
-        global.drawInterval = setInterval(checkDrawSchedule, 60000); //30000 = 30s
+    if (!global.drawInterval) {
+        global.drawInterval = setInterval(checkDrawSchedule, 60000);
         await checkDrawSchedule();
-    }*/
+    }
 
     try {
         await rest.put(
@@ -909,9 +1059,21 @@ client.on("interactionCreate", async interaction => {
             }
 
             if (interaction.customId === "planning_refresh") {
-                A
                 await interaction.deferUpdate();
-                await sendOrUpdatePlanningDraft();
+
+                try {
+                    await sendOrUpdatePlanningDraft();
+
+                    console.log("Planning actualisé manuellement.");
+                } catch (error) {
+                    console.error("Erreur actualisation planning :", error);
+
+                    await interaction.followUp({
+                        content: "❌ Impossible d'actualiser le planning.",
+                        ephemeral: true
+                    });
+                }
+
                 return;
             }
 
