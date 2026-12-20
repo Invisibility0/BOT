@@ -756,7 +756,7 @@ async function checkWeeklyPlanningSchedule() {
 // TIRAGE AU SORT
 // =====================================
 async function checkDrawSchedule() {
-    if (data.drawn) return;
+    /*if (data.drawn) return;
 
     const now = Date.now();
 
@@ -775,13 +775,13 @@ async function checkDrawSchedule() {
 
     } catch (error) {
         console.error("Erreur lors du tirage automatique :", error);
-    }
+    }*/
 }
 
 async function performDraw(channel) {
     //Mettre en place avant le tirage
 
-    if (data.drawn) {
+   /* if (data.drawn) {
         await channel.send("⚠️ Le tirage a déjà été effectué.");
         return;
     }
@@ -863,7 +863,7 @@ async function performDraw(channel) {
     data.drawn = true;
     data.winner = winner.name;
     data.drawnAt = new Date().toISOString();
-    saveData();
+    saveData();*/
 }
 
 // =====================================
@@ -879,10 +879,10 @@ client.once("ready", async () => {
 
     const rest = new REST({ version: "10" }).setToken(TOKEN);
 
-    if (!global.drawInterval) {
+    /*if (!global.drawInterval) {
         global.drawInterval = setInterval(checkDrawSchedule, 60000);
         await checkDrawSchedule();
-    }
+    }*/
 
     try {
         await rest.put(
@@ -1147,7 +1147,7 @@ client.on("interactionCreate", async interaction => {
                 );
             }
 
-            const protectedCommands = ["ajouter", "attribuer", "panneau", "tirage"];
+            /*const protectedCommands = ["ajouter", "attribuer", "panneau", "tirage"];
 
             if (protectedCommands.includes(command) && !isAuthorized(interaction)) {
                 return interaction.reply({
@@ -1218,11 +1218,11 @@ client.on("interactionCreate", async interaction => {
                 const channel = await client.channels.fetch(DRAW_CHANNEL_ID);
                 await performDraw(channel);
                 return interaction.editReply("Le tirage a été traité.");
-            }
+            }*/
         }
 
         // MENU DES DRESSEURS
-        if (interaction.isStringSelectMenu() && interaction.customId === "choisir_dresseur") {
+       /* if (interaction.isStringSelectMenu() && interaction.customId === "choisir_dresseur") {
             if (!isAuthorized(interaction)) {
                 return interaction.reply({
                     content: "⛔ Tu n'es pas autorisé.",
@@ -1277,7 +1277,7 @@ client.on("interactionCreate", async interaction => {
                 content: messages[result] + (result === "success" ? remaining : ""),
                 components: []
             });
-        }
+        }*/
 
     } catch (error) {
         console.error("Erreur interaction :", error);
